@@ -27,6 +27,7 @@ ALTER TABLE `user`
   MODIFY COLUMN peran VARCHAR(50) NOT NULL DEFAULT 'karyawan';
 
 ALTER TABLE pekerjaan
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   ADD COLUMN IF NOT EXISTS metode_lokasi ENUM('titik','wfh') NOT NULL DEFAULT 'titik',
   ADD COLUMN IF NOT EXISTS metode_penentuan ENUM('langsung','terbuka','gabungan') NOT NULL DEFAULT 'terbuka',
   ADD COLUMN IF NOT EXISTS jenis_upah ENUM('per_jam','per_hari','per_bulan') NOT NULL DEFAULT 'per_jam',

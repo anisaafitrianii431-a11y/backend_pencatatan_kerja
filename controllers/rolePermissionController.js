@@ -14,10 +14,14 @@ function slugifyRoleName(raw) {
 }
 
 async function getRoleListFromDb() {
-  const [roleRows] = await db.query(
-    'SELECT role_name, display_name, description, is_system FROM custom_roles ORDER BY is_system DESC, created_at ASC, role_name ASC',
-  );
-  if (roleRows.length > 0) return roleRows;
+  try {
+    const [roleRows] = await db.query(
+      'SELECT role_name, display_name, description, is_system FROM custom_roles ORDER BY is_system DESC, created_at ASC, role_name ASC',
+    );
+    if (roleRows.length > 0) return roleRows;
+  } catch (error) {
+    console.warn('Tabel custom_roles belum siap, gunakan role bawaan:', error.message);
+  }
   return [
     { role_name: 'admin', display_name: 'Admin', description: 'Administrator operasional harian', is_system: 1 },
     { role_name: 'karyawan', display_name: 'Karyawan', description: 'Pekerja lapangan / pelaksana tugas', is_system: 1 },

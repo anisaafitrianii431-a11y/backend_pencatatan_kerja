@@ -187,10 +187,16 @@ async function createUser(req, res) {
   }
 
   try {
-    const [roleRows] = await db.query(
-      'SELECT role_name FROM custom_roles WHERE role_name = ? LIMIT 1',
-      [peran],
-    );
+    let roleRows = [];
+    try {
+      const [rows] = await db.query(
+        'SELECT role_name FROM custom_roles WHERE role_name = ? LIMIT 1',
+        [peran],
+      );
+      roleRows = rows;
+    } catch {
+      roleRows = [];
+    }
     if (roleRows.length === 0 && !['admin', 'karyawan'].includes(peran)) {
       return res.status(400).json({ success: false, message: `Role "${peran}" tidak terdaftar di Pengaturan Hak Akses.` });
     }
@@ -252,7 +258,13 @@ async function updateUserRole(req, res) {
       return res.status(400).json({ success: false, message: 'Peran akun super_admin tidak dapat diubah.' });
     }
 
-    const [roleRows] = await db.query('SELECT role_name FROM custom_roles WHERE role_name = ? LIMIT 1', [nextRole]);
+    let roleRows = [];
+    try {
+      const [rows] = await db.query('SELECT role_name FROM custom_roles WHERE role_name = ? LIMIT 1', [nextRole]);
+      roleRows = rows;
+    } catch {
+      roleRows = [];
+    }
     if (roleRows.length === 0 && !['admin', 'karyawan'].includes(nextRole)) {
       return res.status(400).json({ success: false, message: `Role "${nextRole}" tidak terdaftar.` });
     }

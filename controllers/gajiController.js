@@ -944,7 +944,7 @@ async function getDetailGaji(req, res) {
       SELECT pn.id_pekerjaan, pn.peran_tugas, pn.id_role_budget,
              pn.tanggal_penugasan, pn.tanggal_selesai_tugas,
              p.nama_pekerjaan, p.kode_pekerjaan, p.lokasi, p.status AS status_pekerjaan,
-             p.tanggal_mulai, p.target_selesai, p.created_at,
+             p.tanggal_mulai, p.target_selesai, COALESCE(pn.created_at, p.created_at) AS created_at,
              COALESCE(pn.jenis_upah, p.jenis_upah) AS jenis_upah,
              COALESCE(pn.nominal_upah, p.nominal_upah, 0) AS nominal_upah,
              p.lembur_diizinkan,

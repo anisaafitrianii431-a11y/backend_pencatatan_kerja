@@ -220,7 +220,7 @@ async function getPekerjaanById(req, res, targetId = null) {
     // Ambil daftar pekerja yang ditugaskan ke pekerjaan ini
     const [workers] = await db.query(`
       SELECT pn.id_penugasan, pn.id_karyawan, pn.peran_tugas, pn.jenis_penugasan, pn.status_karyawan, pn.status_penugasan,
-             pn.id_role_budget, pn.tanggal_penugasan, pn.tanggal_selesai_tugas,
+             pn.id_role_budget, pn.tanggal_penugasan, pn.tanggal_selesai_tugas, pn.jenis_upah, pn.nominal_upah,
              k.nama, k.jabatan, k.kode_karyawan
       FROM penugasan pn
       JOIN karyawan k ON pn.id_karyawan = k.id_karyawan
@@ -229,6 +229,18 @@ async function getPekerjaanById(req, res, targetId = null) {
     `, [id]);
 
     job.assigned_workers = workers;
+    job.workers = workers;
+
+    // Ambil blueprint role budget pekerjaan
+    const [roleBudgets] = await db.query(`
+      SELECT prb.id_role_budget, prb.id_pekerjaan, prb.id_role, prb.kuota_slot, prb.gaji_min_bulanan, prb.gaji_max_bulanan,
+             mr.nama_role, mr.hierarchy_level
+      FROM pekerjaan_role_budget prb
+      JOIN master_role mr ON prb.id_role = mr.id_role
+      WHERE prb.id_pekerjaan = ?
+      ORDER BY mr.hierarchy_level ASC
+    `, [id]);
+    job.role_budgets = roleBudgets;
 
     return res.json({
       success: true,
@@ -396,9 +408,9 @@ async function createPekerjaan(req, res) {
           ...rb,
           nama_role: mr.nama_role,
           hierarchy_level: mr.hierarchy_level,
-          kuota_slot: Number(rb.kuota_slot),
-          gaji_min_bulanan: Number(rb.gaji_min_bulanan),
-          gaji_max_bulanan: Number(rb.gaji_max_bulanan)
+          kuota_slot: Number(rb.kuota_slot) || 1,
+          gaji_min_bulanan: Number.isFinite(Number(rb.gaji_min_bulanan)) ? Number(rb.gaji_min_bulanan) : (Number(mr.default_gaji_min_bulanan) || 0),
+          gaji_max_bulanan: Number.isFinite(Number(rb.gaji_max_bulanan)) ? Number(rb.gaji_max_bulanan) : (Number(mr.default_gaji_max_bulanan) || 0)
         });
       }
 
@@ -648,9 +660,9 @@ async function updatePekerjaan(req, res) {
           ...rb,
           nama_role: mr.nama_role,
           hierarchy_level: mr.hierarchy_level,
-          kuota_slot: Number(rb.kuota_slot),
-          gaji_min_bulanan: Number(rb.gaji_min_bulanan),
-          gaji_max_bulanan: Number(rb.gaji_max_bulanan)
+          kuota_slot: Number(rb.kuota_slot) || 1,
+          gaji_min_bulanan: Number.isFinite(Number(rb.gaji_min_bulanan)) ? Number(rb.gaji_min_bulanan) : (Number(mr.default_gaji_min_bulanan) || 0),
+          gaji_max_bulanan: Number.isFinite(Number(rb.gaji_max_bulanan)) ? Number(rb.gaji_max_bulanan) : (Number(mr.default_gaji_max_bulanan) || 0)
         });
       }
 
@@ -1481,9 +1493,9 @@ async function updatePekerjaanBlueprint(req, res) {
         ...rb,
         nama_role: mr.nama_role,
         hierarchy_level: Number(mr.hierarchy_level),
-        kuota_slot: Number(rb.kuota_slot),
-        gaji_min_bulanan: Number(rb.gaji_min_bulanan),
-        gaji_max_bulanan: Number(rb.gaji_max_bulanan)
+        kuota_slot: Number(rb.kuota_slot) || 1,
+        gaji_min_bulanan: Number.isFinite(Number(rb.gaji_min_bulanan)) ? Number(rb.gaji_min_bulanan) : (Number(mr.default_gaji_min_bulanan) || 0),
+        gaji_max_bulanan: Number.isFinite(Number(rb.gaji_max_bulanan)) ? Number(rb.gaji_max_bulanan) : (Number(mr.default_gaji_max_bulanan) || 0)
       });
     }
 
