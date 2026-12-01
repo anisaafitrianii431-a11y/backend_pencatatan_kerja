@@ -1,5 +1,7 @@
 const db = require('../config/database');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+const { isAcceptablePassword } = require('../utils/passwordPolicy');
 
 async function getMyKaryawan(req, res) {
   try {
@@ -112,6 +114,9 @@ async function createKaryawan(req, res) {
         message: 'Nama karyawan wajib diisi'
       });
     }
+    if (req.body?.kata_sandi && !isAcceptablePassword(req.body.kata_sandi)) {
+      return res.status(400).json({ success: false, message: 'Kata sandi minimal 10 karakter, berisi huruf dan angka, dan bukan kata sandi umum.' });
+    }
 
     // Buat kode karyawan otomatis (contoh: KRY-014) jika tidak dikirim
     const [countRows] = await db.query('SELECT COUNT(*) AS total FROM karyawan');
@@ -133,11 +138,9 @@ async function createKaryawan(req, res) {
 
     // Otomatis sinkronisasi akun user di Manajemen Pengguna
     try {
-      let defaultHash = '$2y$10$EkjiRpVsUqi02mqFUNwpPOJygzdSgCEBz1xafYErfOtox5K3tZABy'; // Default bcrypt hash untuk password 'karyawan123'
+      let defaultHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
       if (req.body.kata_sandi && String(req.body.kata_sandi).trim()) {
-        try {
-          defaultHash = await bcrypt.hash(String(req.body.kata_sandi).trim(), 10);
-        } catch (_) {}
+        defaultHash = await bcrypt.hash(String(req.body.kata_sandi).trim(), 12);
       }
       const userEmail = email || `${kode_karyawan.toLowerCase().replace(/[^a-z0-9]/g, '')}@jamkerja.com`;
       const isAktif = status === 'nonaktif' ? 0 : 1;

@@ -124,6 +124,7 @@ async function getAllAbsensi(req, res) {
         p.titik_lokasi AS titik_proyek,
         p.radius_meter,
         p.jam_masuk_standar,
+        p.jam_pulang_standar,
         p.toleransi_terlambat_menit,
         ${sqlDurasi} AS total_jam_kerja
       FROM absensi a
@@ -419,9 +420,7 @@ async function absenPulang(req, res) {
     const { jam: nowTimeJakarta, tanggal: todayJakarta } = getJakartaNow();
     const finalJamPulang = req.body.jam_pulang || nowTimeJakarta;
 
-    // Simpan foto bukti kamera pulang jika base64
     const rawPhoto = req.body.foto_pulang || req.body.foto_lokasi || null;
-    const fotoSaved = saveBase64Image(rawPhoto, 'absensi', 'absensi_pulang_');
 
     const titikPulang = req.body.titik_pulang || req.body.titik_lokasi || (req.body.pulang_latitude && req.body.pulang_longitude ? `${req.body.pulang_latitude}, ${req.body.pulang_longitude}` : null);
     let jarakPulang = req.body.jarak_pulang !== undefined ? Number(req.body.jarak_pulang) : (req.body.jarak_meter !== undefined ? Number(req.body.jarak_meter) : null);
@@ -436,6 +435,18 @@ async function absenPulang(req, res) {
     }
 
     const curr = absRows[0];
+
+    if (req.user?.peran === 'karyawan') {
+      if (Number(curr.id_karyawan) !== Number(req.user.id_karyawan)) {
+        return res.status(404).json({ success: false, message: 'Catatan absensi tidak ditemukan.' });
+      }
+      if (curr.jam_pulang) {
+        return res.status(409).json({ success: false, message: 'Absensi pulang untuk catatan ini sudah tersimpan.' });
+      }
+    }
+
+    // Simpan foto hanya setelah kepemilikan catatan absensi dipastikan.
+    const fotoSaved = saveBase64Image(rawPhoto, 'absensi', 'absensi_pulang_');
 
     // Validasi Geofencing backend saat pulang jika koordinat pulang tersedia
     if (curr.id_pekerjaan) {
@@ -456,6 +467,14 @@ async function absenPulang(req, res) {
       }
     }
     const isOvernight = Boolean(req.body.is_overnight);
+    const konfirmasiPulangInput = String(req.body.konfirmasi_jam_pulang || '').trim();
+    const konfirmasiJamPulang = ['sesuai', 'lebih', 'kurang'].includes(konfirmasiPulangInput)
+      ? konfirmasiPulangInput
+      : null;
+    const selisihPulangMenit = req.body.selisih_pulang_menit !== undefined && req.body.selisih_pulang_menit !== null
+      ? Number(req.body.selisih_pulang_menit)
+      : null;
+    const catatanPulang = req.body.catatan_pulang ? String(req.body.catatan_pulang).trim().slice(0, 255) : null;
 
     // Hitung durasi jam
     let durasiJam = 0;
@@ -473,7 +492,7 @@ async function absenPulang(req, res) {
       durasiMenit = Math.floor(diffSec / 60);
     }
 
-    // Update database absensi: set jam_pulang, foto, titik, jarak dan kembalikan status ke 'menunggu' untuk review admin
+    // Update database absensi: set jam_pulang, foto, titik, jarak, konfirmasi jam pulang dan kembalikan status ke 'menunggu' untuk review admin
     await db.query(
       `UPDATE absensi SET
         jam_pulang = ?,
@@ -483,6 +502,9 @@ async function absenPulang(req, res) {
         pulang_longitude = COALESCE(?, pulang_longitude),
         pulang_alamat = COALESCE(?, pulang_alamat),
         jarak_pulang = COALESCE(?, jarak_pulang),
+        konfirmasi_jam_pulang = COALESCE(?, konfirmasi_jam_pulang),
+        selisih_pulang_menit = COALESCE(?, selisih_pulang_menit),
+        catatan_pulang = COALESCE(?, catatan_pulang),
         status_verifikasi = CASE WHEN status_verifikasi = 'ditolak' THEN 'ditolak' ELSE 'menunggu' END
       WHERE id_absensi = ?`,
       [
@@ -493,6 +515,9 @@ async function absenPulang(req, res) {
         req.body.pulang_longitude || null,
         req.body.pulang_alamat || null,
         jarakPulang,
+        konfirmasiJamPulang,
+        Number.isFinite(selisihPulangMenit) ? selisihPulangMenit : null,
+        catatanPulang,
         id
       ]
     );
@@ -509,6 +534,9 @@ async function absenPulang(req, res) {
         jarak_pulang: jarakPulang,
         durasi_jam: durasiJam,
         durasi_menit: durasiMenit,
+        konfirmasi_jam_pulang: konfirmasiJamPulang,
+        selisih_pulang_menit: Number.isFinite(selisihPulangMenit) ? selisihPulangMenit : null,
+        catatan_pulang: catatanPulang,
         status_verifikasi: curr.status_verifikasi === 'ditolak' ? 'ditolak' : 'menunggu'
       }
     });

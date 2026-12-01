@@ -333,6 +333,16 @@ async function updatePengeluaran(req, res) {
     }
     const curr = currRows[0];
 
+    if (req.user?.peran === 'karyawan') {
+      if (Number(curr.id_karyawan) !== Number(req.user.id_karyawan)) {
+        return res.status(404).json({ success: false, message: 'Pengeluaran tidak ditemukan.' });
+      }
+      if (!['menunggu', 'ditolak'].includes(String(curr.status_verifikasi || '').toLowerCase()) ||
+          String(curr.status_ganti || '').toLowerCase() === 'sudah' || Number(curr.total_dibayar || 0) > 0) {
+        return res.status(403).json({ success: false, message: 'Pengeluaran ini sudah diproses dan tidak dapat diubah.' });
+      }
+    }
+
     const {
       id_pekerjaan,
       tanggal,
@@ -535,6 +545,21 @@ async function deletePengeluaran(req, res) {
     const id = req.params.id || req.query.id_pengeluaran || req.body?.id_pengeluaran;
     if (!id) {
       return res.status(400).json({ success: false, message: 'ID Pengeluaran tidak valid' });
+    }
+    const [rows] = await db.query(
+      'SELECT id_karyawan, status_verifikasi, status_ganti, total_dibayar FROM pengeluaran WHERE id_pengeluaran = ? LIMIT 1',
+      [id],
+    );
+    if (!rows.length) return res.status(404).json({ success: false, message: 'Pengeluaran tidak ditemukan.' });
+    const expense = rows[0];
+    if (req.user?.peran === 'karyawan') {
+      if (Number(expense.id_karyawan) !== Number(req.user.id_karyawan)) {
+        return res.status(404).json({ success: false, message: 'Pengeluaran tidak ditemukan.' });
+      }
+      if (!['menunggu', 'ditolak'].includes(String(expense.status_verifikasi || '').toLowerCase()) ||
+          String(expense.status_ganti || '').toLowerCase() === 'sudah' || Number(expense.total_dibayar || 0) > 0) {
+        return res.status(403).json({ success: false, message: 'Pengeluaran ini sudah diproses dan tidak dapat dihapus.' });
+      }
     }
     await db.query('DELETE FROM pembayaran_reimbursement WHERE id_pengeluaran = ?', [id]);
     await db.query('DELETE FROM pengeluaran WHERE id_pengeluaran = ?', [id]);

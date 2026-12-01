@@ -70,7 +70,10 @@ ALTER TABLE absensi
   ADD COLUMN IF NOT EXISTS jarak_masuk INT NULL,
   ADD COLUMN IF NOT EXISTS jarak_pulang INT NULL,
   ADD COLUMN IF NOT EXISTS jarak_meter INT NULL,
-  ADD COLUMN IF NOT EXISTS catatan_admin VARCHAR(255) NULL;
+  ADD COLUMN IF NOT EXISTS catatan_admin VARCHAR(255) NULL,
+  ADD COLUMN IF NOT EXISTS konfirmasi_jam_pulang ENUM('sesuai','lebih','kurang') NULL,
+  ADD COLUMN IF NOT EXISTS selisih_pulang_menit INT NULL,
+  ADD COLUMN IF NOT EXISTS catatan_pulang VARCHAR(255) NULL;
 
 ALTER TABLE pengeluaran
   ADD COLUMN IF NOT EXISTS id_dana INT NULL,

@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { saveBase64Image } = require('../utils/uploadHelper');
 const { getRolePermissionsMap } = require('../config/defaultRolePermissions');
+const { isAcceptablePassword } = require('../utils/passwordPolicy');
 
 function issueAuthCookie(res, userId) {
   const secret = process.env.JWT_SECRET || 'rahasia_kunci_jwt_12345_pencatatan_kerja_super_aman_2026';
@@ -416,7 +417,7 @@ async function changePassword(req, res) {
     if (!req.user) return res.status(401).json({ success: false, message: 'Silakan login terlebih dahulu.' });
     const oldPassword = String(req.body?.password_lama || '');
     const newPassword = String(req.body?.password_baru || '');
-    if (newPassword.length < 6) return res.status(400).json({ success: false, message: 'Kata sandi baru minimal 6 karakter.' });
+    if (!isAcceptablePassword(newPassword)) return res.status(400).json({ success: false, message: 'Kata sandi minimal 10 karakter, berisi huruf dan angka, dan bukan kata sandi umum.' });
     const [rows] = await db.query('SELECT kata_sandi FROM `user` WHERE id_user = ? LIMIT 1', [req.user.id_user]);
     const stored = rows[0]?.kata_sandi || '';
     const hash = stored.replace(/^\$2y\$/, '$2b$');
