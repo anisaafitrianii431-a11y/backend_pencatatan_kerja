@@ -26,6 +26,21 @@ function getPeriode(req) {
   return req.query.periode || req.body?.periode || new Date().toISOString().slice(0, 7);
 }
 
+function getOutstandingReimbursement(row) {
+  const paymentMethod = String(row.metode_pembayaran_reimbursement || 'gaji').toLowerCase();
+  if (paymentMethod !== 'gaji') return 0;
+  const approvedAmount = Math.max(0, Number(row.nominal_disetujui ?? row.nominal ?? 0) || 0);
+  const paidAmount = Math.max(0, Number(row.total_dibayar || 0) + Number(row.dibayar_via_gaji || 0));
+  const reimbursementStatus = String(row.status_reimbursement || '').toLowerCase();
+  const replacementStatus = String(row.status_ganti || '').toLowerCase();
+
+  if (['sudah', 'lunas'].includes(reimbursementStatus) || replacementStatus === 'sudah') return 0;
+  if (paidAmount > 0 || reimbursementStatus === 'sebagian' || replacementStatus === 'sebagian') {
+    return Math.max(0, approvedAmount - paidAmount);
+  }
+  return approvedAmount;
+}
+
 // Helper kalkulasi upah hybrid legacy (Tarif jabatan karyawan sebagai standar utama, mendukung multi-proyek)
 function calculateEmployeeWages(karyawan, absensiRows) {
   let totalUpah = 0;
@@ -476,13 +491,18 @@ async function computeRekapGajiData(periode, filterIdPekerjaan = null, filterIdK
   const splitAbsensiList = calculateDailyOvertimeSplits(allApprovedAbsensi);
 
   // 5. Ambil reimbursement pribadi yang disetujui pada periode ini
-  const [allReimburse] = await db.query(`
-    SELECT id_karyawan, id_pekerjaan, COALESCE(nominal, 0) AS nominal
+  const [allReimburseRows] = await db.query(`
+    SELECT id_karyawan, id_pekerjaan, nominal, nominal_disetujui, total_dibayar,
+           dibayar_via_gaji, metode_pembayaran_reimbursement, status_reimbursement, status_ganti
     FROM pengeluaran
     WHERE jenis_dana = 'pribadi'
       AND status_verifikasi = 'disetujui'
       AND tanggal LIKE ?
   `, [`${periode}%`]);
+  const allReimburse = allReimburseRows.map(row => ({
+    ...row,
+    nominal: getOutstandingReimbursement(row),
+  }));
 
   // 6. Ambil semua karyawan
   const [karyawanList] = await db.query(
@@ -913,7 +933,9 @@ async function getDetailGaji(req, res) {
 
     // Ambil klaim reimburse uang pribadi pada periode ini
     const [rawReimburseList] = await db.query(`
-      SELECT pg.id_pengeluaran, pg.tanggal, pg.nominal, pg.keterangan, pg.jenis_dana, pg.status_verifikasi,
+      SELECT pg.id_pengeluaran, pg.tanggal, pg.nominal, pg.nominal_disetujui, pg.total_dibayar,
+             pg.dibayar_via_gaji, pg.metode_pembayaran_reimbursement,
+             pg.keterangan, pg.jenis_dana, pg.status_verifikasi,
              pg.status_reimbursement, pg.status_ganti, pg.foto_kwitansi, pg.id_pekerjaan,
              p.nama_pekerjaan, p.lokasi
       FROM pengeluaran pg
@@ -924,7 +946,9 @@ async function getDetailGaji(req, res) {
       ORDER BY pg.tanggal DESC
     `, [id_karyawan, `${periode}%`]);
 
-    const approvedReimburse = rawReimburseList.filter(r => r.status_verifikasi === 'disetujui');
+    const approvedReimburse = rawReimburseList
+      .filter(r => r.status_verifikasi === 'disetujui')
+      .map(r => ({ ...r, sisa_reimbursement: getOutstandingReimbursement(r) }));
     const pendingReimburse = rawReimburseList.filter(r => r.status_verifikasi === 'menunggu');
 
     // Ambil total pengeluaran uang kantor oleh karyawan ini per proyek
@@ -967,7 +991,7 @@ async function getDetailGaji(req, res) {
     const tarif = Number(gajiLocked?.tarif !== undefined ? gajiLocked.tarif : detailedCalc.primaryTarif);
 
     const totalUpah = gajiLocked ? (Number(gajiLocked.total_upah) || 0) : detailedCalc.totalUpah;
-    const totalReimburse = approvedReimburse.reduce((acc, curr) => acc + Number(curr.nominal || 0), 0);
+    const totalReimburse = approvedReimburse.reduce((acc, curr) => acc + Number(curr.sisa_reimbursement || 0), 0);
     const bonus = Number(gajiLocked?.bonus || 0);
     const potongan = Number(gajiLocked?.potongan || 0);
     const gajiBersih = (Number(gajiLocked?.total_upah) || totalUpah) + totalReimburse + bonus - potongan;
@@ -1512,6 +1536,10 @@ async function bayarGaji(req, res) {
 
     const curr = rows[0];
     const nominalBayarNum = Number(nominal_bayar);
+    const saldoGaji = Math.max(0, Number(curr.gaji_bersih || 0) - Number(curr.total_dibayar || 0));
+    if (nominalBayarNum > saldoGaji + 0.01) {
+      return res.status(400).json({ success: false, message: 'Nominal pembayaran melebihi sisa gaji yang harus dibayar.' });
+    }
     const today = new Date().toISOString().slice(0, 10);
 
     const rawPhoto = bukti_pembayaran || foto_bukti || null;
@@ -1536,6 +1564,24 @@ async function bayarGaji(req, res) {
         tanggal_bayar = NOW()
       WHERE id_gaji = ?
     `, [totalDibayarBaru, sisaBaru, statusBaru, id_gaji]);
+
+    // Tandai reimbursement pilihan gaji sebagai lunas hanya setelah seluruh gaji lunas.
+    // Pembayaran gaji sebagian tidak boleh menutup klaim reimbursement.
+    if (statusBaru === 'sudah') {
+      await db.query(`
+        UPDATE pengeluaran
+        SET dibayar_via_gaji = GREATEST(0, COALESCE(nominal_disetujui, nominal, 0) - COALESCE(total_dibayar, 0)),
+            sisa_pembayaran = 0,
+            status_reimbursement = 'via_gaji'
+        WHERE id_karyawan = ?
+          AND id_pekerjaan <=> ?
+          AND jenis_dana = 'pribadi'
+          AND status_verifikasi = 'disetujui'
+          AND metode_pembayaran_reimbursement = 'gaji'
+          AND tanggal LIKE ?
+          AND status_reimbursement NOT IN ('via_gaji','sudah','lunas')
+      `, [curr.id_karyawan, curr.id_pekerjaan, `${curr.periode}%`]);
+    }
 
     return res.json({
       success: true,

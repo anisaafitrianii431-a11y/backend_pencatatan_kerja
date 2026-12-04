@@ -143,6 +143,27 @@ async function syncProjectPayrollIndex() {
   }
 }
 
+async function reconcilePayrollReimbursements() {
+  const [result] = await db.query(`
+    UPDATE pengeluaran r
+    JOIN gaji g
+      ON g.id_karyawan = r.id_karyawan
+      AND g.id_pekerjaan <=> r.id_pekerjaan
+      AND g.periode = DATE_FORMAT(r.tanggal, '%Y-%m')
+    SET r.dibayar_via_gaji = GREATEST(0, COALESCE(r.nominal_disetujui, r.nominal, 0) - COALESCE(r.total_dibayar, 0)),
+        r.sisa_pembayaran = 0,
+        r.status_reimbursement = 'via_gaji'
+    WHERE r.jenis_dana = 'pribadi'
+      AND r.status_verifikasi = 'disetujui'
+      AND r.metode_pembayaran_reimbursement = 'gaji'
+      AND g.status_bayar = 'sudah'
+      AND COALESCE(r.total_dibayar, 0) < COALESCE(r.nominal_disetujui, r.nominal, 0)
+  `);
+  if (result.affectedRows > 0) {
+    console.log(`Disinkronkan ${result.affectedRows} reimbursement yang sudah lunas via gaji.`);
+  }
+}
+
 async function main() {
   const sql = fs.readFileSync(migrationPath, 'utf8')
     .replace(/^\s*--.*$/gm, '')
@@ -152,6 +173,7 @@ async function main() {
   console.log(`Menyelaraskan skema runtime pada database ${databaseRows[0].database_name}.`);
   await applyMissingTables(sql);
   await applyMissingColumns(sql);
+  await reconcilePayrollReimbursements();
   await syncProjectPayrollIndex();
   await seedDefaultRolePermissions();
   console.log('Penyelarasan skema selesai.');

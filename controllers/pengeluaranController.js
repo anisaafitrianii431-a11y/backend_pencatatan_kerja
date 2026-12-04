@@ -98,8 +98,8 @@ async function getSummary(req, res) {
         COALESCE(SUM(CASE WHEN status_verifikasi = 'disetujui' AND jenis_dana = 'pribadi' THEN nominal ELSE 0 END), 0) AS uang_pribadi_disetujui,
         COALESCE(SUM(CASE WHEN status_verifikasi = 'menunggu' THEN 1 ELSE 0 END), 0) AS pending_count,
         COALESCE(SUM(CASE WHEN status_verifikasi = 'menunggu' THEN nominal ELSE 0 END), 0) AS pending_nominal,
-        COALESCE(SUM(CASE WHEN jenis_dana = 'pribadi' AND status_verifikasi = 'disetujui' AND (status_reimbursement = 'sudah' OR status_ganti = 'sudah') THEN nominal ELSE 0 END), 0) AS reimbursement_sudah_dibayar,
-        COALESCE(SUM(CASE WHEN jenis_dana = 'pribadi' AND status_verifikasi = 'disetujui' AND (status_reimbursement <> 'sudah' AND status_ganti <> 'sudah') THEN COALESCE(sisa_pembayaran, nominal) ELSE 0 END), 0) AS reimbursement_belum_dibayar
+        COALESCE(SUM(CASE WHEN jenis_dana = 'pribadi' AND status_verifikasi = 'disetujui' AND (status_reimbursement IN ('sudah','lunas','via_gaji') OR status_ganti = 'sudah') THEN total_dibayar + COALESCE(dibayar_via_gaji, 0) ELSE 0 END), 0) AS reimbursement_sudah_dibayar,
+        COALESCE(SUM(CASE WHEN jenis_dana = 'pribadi' AND status_verifikasi = 'disetujui' AND status_reimbursement NOT IN ('sudah','lunas','via_gaji') AND status_ganti <> 'sudah' THEN COALESCE(sisa_pembayaran, nominal_disetujui, nominal) ELSE 0 END), 0) AS reimbursement_belum_dibayar
       FROM pengeluaran
     `);
 
@@ -184,6 +184,7 @@ async function createPengeluaran(req, res) {
       keterangan = '',
       foto_kwitansi = '',
       foto_nota = '',
+      metode_pembayaran_reimbursement = 'gaji',
       status_verifikasi = 'menunggu'
     } = req.body;
 
@@ -285,13 +286,16 @@ async function createPengeluaran(req, res) {
     const nominalDisetujui = (status_verifikasi === 'disetujui') ? nominalNum : null;
     const statusReimburse = (jenis_dana === 'pribadi') ? ((status_verifikasi === 'disetujui') ? 'disetujui' : 'menunggu') : null;
     const sisaBayar = (jenis_dana === 'pribadi') ? nominalNum : 0.00;
+    const metodeReimburse = jenis_dana === 'pribadi' && ['gaji', 'langsung'].includes(String(metode_pembayaran_reimbursement).toLowerCase())
+      ? String(metode_pembayaran_reimbursement).toLowerCase()
+      : 'gaji';
 
     const [result] = await db.query(
       `INSERT INTO pengeluaran 
-        (nomor_transaksi, id_pekerjaan, id_karyawan, tanggal, nominal, nominal_disetujui, total_dibayar, sisa_pembayaran, kategori, jenis_dana, id_dana, id_penanggung_jawab, keterangan, foto_kwitansi, status_verifikasi, status_reimbursement, status_ganti)
-       VALUES (?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (nomor_transaksi, id_pekerjaan, id_karyawan, tanggal, nominal, nominal_disetujui, total_dibayar, dibayar_via_gaji, sisa_pembayaran, metode_pembayaran_reimbursement, kategori, jenis_dana, id_dana, id_penanggung_jawab, keterangan, foto_kwitansi, status_verifikasi, status_reimbursement, status_ganti)
+       VALUES (?, ?, ?, ?, ?, ?, 0.00, 0.00, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        noTrans, jobId, workerId, tgl, nominalNum, nominalDisetujui, sisaBayar,
+        noTrans, jobId, workerId, tgl, nominalNum, nominalDisetujui, sisaBayar, metodeReimburse,
         kategori || 'operasional', jenis_dana, danaId, pjId,
         keterangan || '', fotoSaved,
         status_verifikasi,
@@ -353,7 +357,8 @@ async function updatePengeluaran(req, res) {
       id_penanggung_jawab,
       keterangan,
       foto_kwitansi,
-      foto_nota
+      foto_nota,
+      metode_pembayaran_reimbursement
     } = req.body;
 
     const jobId = (id_pekerjaan && !isNaN(parseInt(id_pekerjaan, 10))) ? parseInt(id_pekerjaan, 10) : curr.id_pekerjaan;
@@ -370,6 +375,12 @@ async function updatePengeluaran(req, res) {
     const nominalNum = nominal !== undefined ? Number(nominal) : Number(curr.nominal);
     const kat = kategori || curr.kategori || 'operasional';
     const jDana = jenis_dana || curr.jenis_dana || 'pribadi';
+    const metodeReimburse = jDana === 'pribadi'
+      ? String(metode_pembayaran_reimbursement || curr.metode_pembayaran_reimbursement || 'gaji').toLowerCase()
+      : 'gaji';
+    if (jDana === 'pribadi' && !['gaji', 'langsung'].includes(metodeReimburse)) {
+      return res.status(400).json({ success: false, message: 'Pilih pembayaran bersama gaji atau dibayar langsung.' });
+    }
     const dId = (id_dana !== undefined) ? ((id_dana && !isNaN(parseInt(id_dana, 10))) ? parseInt(id_dana, 10) : null) : curr.id_dana;
     let pjId = (id_penanggung_jawab !== undefined) ? ((id_penanggung_jawab && !isNaN(parseInt(id_penanggung_jawab, 10))) ? parseInt(id_penanggung_jawab, 10) : null) : curr.id_penanggung_jawab;
     if (dId && !pjId) {
@@ -393,7 +404,10 @@ async function updatePengeluaran(req, res) {
         tanggal = ?,
         nominal = ?,
         nominal_disetujui = NULL,
+        total_dibayar = 0,
+        dibayar_via_gaji = 0,
         sisa_pembayaran = ?,
+        metode_pembayaran_reimbursement = ?,
         kategori = ?,
         jenis_dana = ?,
         id_dana = ?,
@@ -404,7 +418,7 @@ async function updatePengeluaran(req, res) {
         status_reimbursement = ?,
         catatan_penolakan = NULL
       WHERE id_pengeluaran = ?
-    `, [jobId, tgl, nominalNum, sisaBayar, kat, jDana, dId, pjId, ket, fotoSaved, statusReimburse, id]);
+    `, [jobId, tgl, nominalNum, sisaBayar, metodeReimburse, kat, jDana, dId, pjId, ket, fotoSaved, statusReimburse, id]);
 
     return res.json({
       success: true,
@@ -427,6 +441,7 @@ async function verifikasiPengeluaran(req, res) {
     const id = req.params.id || req.body.id_pengeluaran || req.query.id_pengeluaran;
     const status_verifikasi = req.body.status_verifikasi || req.body.status;
     const catatan_penolakan = req.body.catatan_penolakan || null;
+    const metodeReimbursementRequest = req.body.metode_pembayaran_reimbursement;
     let nominal_disetujui = req.body.nominal_disetujui !== undefined ? Number(req.body.nominal_disetujui) : null;
 
     if (!id) {
@@ -438,13 +453,35 @@ async function verifikasiPengeluaran(req, res) {
       return res.status(404).json({ success: false, message: 'Pengeluaran tidak ditemukan' });
     }
     const curr = curRows[0];
+    const metodeReimbursementInput = String(
+      metodeReimbursementRequest || curr.metode_pembayaran_reimbursement || 'gaji'
+    ).trim().toLowerCase();
+
+    if (status_verifikasi === 'disetujui' && curr.jenis_dana === 'pribadi' &&
+        (Number(curr.total_dibayar || 0) > 0 || Number(curr.dibayar_via_gaji || 0) > 0 || ['sudah', 'lunas', 'via_gaji'].includes(String(curr.status_reimbursement || '').toLowerCase()))) {
+      return res.status(409).json({ success: false, message: 'Reimbursement yang sudah mulai dibayar tidak dapat diverifikasi ulang atau diubah metodenya.' });
+    }
+
+    if (status_verifikasi === 'disetujui' && curr.jenis_dana === 'pribadi' && !['gaji', 'langsung'].includes(metodeReimbursementInput)) {
+      return res.status(400).json({ success: false, message: 'Pilih cara pembayaran reimbursement: bersama gaji atau dibayar langsung.' });
+    }
 
     if (status_verifikasi === 'disetujui') {
       if (nominal_disetujui === null || nominal_disetujui <= 0) {
         nominal_disetujui = Number(curr.nominal);
       }
       const sisaBayar = (curr.jenis_dana === 'pribadi') ? Math.max(0, nominal_disetujui - Number(curr.total_dibayar || 0)) : 0;
-      const statusReimburse = (curr.jenis_dana === 'pribadi') ? (sisaBayar <= 0 ? 'sudah' : 'disetujui') : null;
+      const statusReimburse = curr.jenis_dana !== 'pribadi'
+        ? null
+        : (sisaBayar <= 0
+          ? (metodeReimbursementInput === 'gaji' ? 'via_gaji' : 'sudah')
+          : (metodeReimbursementInput === 'gaji' ? 'menunggu_gaji' : 'disetujui'));
+      const updateSalaryMethod = curr.jenis_dana === 'pribadi'
+        ? ', metode_pembayaran_reimbursement = ?'
+        : '';
+      const updateParams = curr.jenis_dana === 'pribadi'
+        ? [nominal_disetujui, sisaBayar, statusReimburse, metodeReimbursementInput, id]
+        : [nominal_disetujui, sisaBayar, statusReimburse, id];
 
       try {
         await db.query(`
@@ -454,8 +491,9 @@ async function verifikasiPengeluaran(req, res) {
             sisa_pembayaran = ?,
             status_reimbursement = ?,
             catatan_penolakan = NULL
+            ${updateSalaryMethod}
           WHERE id_pengeluaran = ?
-        `, [nominal_disetujui, sisaBayar, statusReimburse, id]);
+        `, updateParams);
       } catch (errDb) {
         if (errDb.code === 'ER_BAD_NULL_ERROR' && errDb.sqlMessage?.includes('status_reimbursement')) {
           await db.query(`
@@ -1047,6 +1085,7 @@ async function bayarReimbursement(req, res) {
     const id = req.params.id || req.body.id_pengeluaran || req.query.id_pengeluaran;
     const {
       nominal_bayar,
+      tanggal_bayar,
       metode_pembayaran = 'transfer',
       nomor_referensi = '',
       nama_penerima = '',
@@ -1065,15 +1104,34 @@ async function bayarReimbursement(req, res) {
     }
 
     const row = rows[0];
+    if (row.jenis_dana !== 'pribadi' || row.status_verifikasi !== 'disetujui') {
+      return res.status(409).json({ success: false, message: 'Reimbursement belum disetujui untuk dibayar.' });
+    }
+    if (row.metode_pembayaran_reimbursement === 'gaji' || row.status_reimbursement === 'menunggu_gaji' || row.status_reimbursement === 'via_gaji') {
+      return res.status(409).json({ success: false, message: 'Reimbursement ini dijadwalkan bersama gaji. Ubah metode sebelum mencatat pembayaran langsung.' });
+    }
     const nominalBayarNum = Number(nominal_bayar);
     const nominalDisetujui = Number(row.nominal_disetujui || row.nominal);
     const totalDibayarLama = Number(row.total_dibayar || 0);
+    const saldoTerutang = Math.max(0, nominalDisetujui - totalDibayarLama - Number(row.dibayar_via_gaji || 0));
+    if (nominalBayarNum > saldoTerutang + 0.01) {
+      return res.status(400).json({ success: false, message: 'Nominal pembayaran melebihi sisa reimbursement yang harus dibayar.' });
+    }
     const totalDibayarBaru = totalDibayarLama + nominalBayarNum;
     const sisaBaru = Math.max(0, nominalDisetujui - totalDibayarBaru);
     const statusReimburseBaru = sisaBaru <= 0 ? 'sudah' : 'sebagian';
 
-    const today = new Date().toISOString().slice(0, 10);
-    const fotoSaved = saveBase64Image(bukti_pembayaran, 'bukti_bayar', 'bukti_reimburse_');
+    const today = tanggal_bayar && /^\d{4}-\d{2}-\d{2}$/.test(String(tanggal_bayar))
+      ? String(tanggal_bayar)
+      : new Date().toISOString().slice(0, 10);
+    let fotoSaved = saveBase64Image(bukti_pembayaran, 'bukti_bayar', 'bukti_reimburse_');
+    if (!fotoSaved && req.file) {
+      const subfolder = path.basename(path.dirname(req.file.path));
+      fotoSaved = `uploads/${subfolder}/${req.file.filename}`.replace(/\\/g, '/');
+    }
+    if (!fotoSaved) {
+      return res.status(400).json({ success: false, message: 'Bukti pembayaran wajib diunggah.' });
+    }
 
     // Catat ke tabel pembayaran_reimbursement
     await db.query(`

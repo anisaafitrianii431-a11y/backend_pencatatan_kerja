@@ -83,11 +83,29 @@ ALTER TABLE pengeluaran
   ADD COLUMN IF NOT EXISTS nominal_disetujui DECIMAL(14,2) NULL,
   ADD COLUMN IF NOT EXISTS total_dibayar DECIMAL(14,2) NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS sisa_pembayaran DECIMAL(14,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS dibayar_via_gaji DECIMAL(14,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS metode_pembayaran_reimbursement ENUM('gaji','langsung') NOT NULL DEFAULT 'gaji',
   ADD COLUMN IF NOT EXISTS kategori VARCHAR(100) NULL,
   ADD COLUMN IF NOT EXISTS catatan_penolakan TEXT NULL,
-  ADD COLUMN IF NOT EXISTS status_reimbursement ENUM('belum','sebagian','lunas') DEFAULT 'belum';
+  ADD COLUMN IF NOT EXISTS status_reimbursement VARCHAR(30) NULL DEFAULT 'belum';
 ALTER TABLE pengeluaran
-  MODIFY COLUMN status_ganti ENUM('belum','sebagian','sudah') NOT NULL DEFAULT 'belum';
+  MODIFY COLUMN status_ganti ENUM('belum','sebagian','sudah') NOT NULL DEFAULT 'belum',
+  MODIFY COLUMN status_reimbursement VARCHAR(30) NULL DEFAULT 'belum';
+
+-- Reconcile historical reimbursements that were already included in fully paid payroll.
+UPDATE pengeluaran r
+JOIN gaji g
+  ON g.id_karyawan = r.id_karyawan
+  AND g.id_pekerjaan <=> r.id_pekerjaan
+  AND g.periode = DATE_FORMAT(r.tanggal, '%Y-%m')
+SET r.dibayar_via_gaji = GREATEST(0, COALESCE(r.nominal_disetujui, r.nominal, 0) - COALESCE(r.total_dibayar, 0)),
+    r.sisa_pembayaran = 0,
+    r.status_reimbursement = 'via_gaji'
+WHERE r.jenis_dana = 'pribadi'
+  AND r.status_verifikasi = 'disetujui'
+  AND r.metode_pembayaran_reimbursement = 'gaji'
+  AND g.status_bayar = 'sudah'
+  AND COALESCE(r.total_dibayar, 0) < COALESCE(r.nominal_disetujui, r.nominal, 0);
 
 ALTER TABLE gaji
   ADD COLUMN IF NOT EXISTS id_pekerjaan INT NULL AFTER id_karyawan,
